@@ -59,7 +59,7 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
 */
 
 (async function () {
-  const UPDATE_NOTES = "Updated 'Create schoolzone using drawline' so rounded ends finish at the drawline endpoints. Added 'Outside perimeter' option for notes, places, and school zones.";
+  const UPDATE_NOTES = "Updated 'Create schoolzone using drawline' so rounded ends finish at the drawline endpoints. Added 'Outside perimeter' option for notes, places, and school zones, plus 'Copy Polygon' to copy WKT to the clipboard.";
   const SCRIPT_NAME = GM_info.script.name;
   const SCRIPT_VERSION = GM_info.script.version;
   const idTitle = 0;
@@ -591,6 +591,51 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
       type: "Polygon",
       coordinates: [ring],
     });
+  }
+
+  function geoJsonToWkt(geometry) {
+    if (!geometry?.type || !geometry.coordinates) {
+      throw new Error("Unsupported geometry for WKT conversion");
+    }
+
+    const formatRing = (ring) => `(${ring.map(([x, y]) => `${x} ${y}`).join(", ")})`;
+
+    if (geometry.type === "Polygon") {
+      return `POLYGON(${geometry.coordinates.map(formatRing).join(", ")})`;
+    }
+
+    if (geometry.type === "MultiPolygon") {
+      const polygons = geometry.coordinates
+        .map((polygon) => `(${polygon.map(formatRing).join(", ")})`)
+        .join(", ");
+      return `MULTIPOLYGON(${polygons})`;
+    }
+
+    throw new Error(`Unsupported geometry type for WKT conversion: ${geometry.type}`);
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fall through to execCommand fallback
+      }
+    }
+
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      return document.execCommand("copy");
+    } finally {
+      document.body.removeChild(textarea);
+    }
   }
 
   function createSnackbar(options) {
@@ -1259,6 +1304,24 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
           createSchoolZoneFromLineButton,
         );
       }
+
+      const $copyPolygonBtn = $(
+        '<wz-button style="--space-button-text: 100%;" size="sm" color="text">Copy Polygon</wz-button>'
+      );
+      bindButtonAction($copyPolygonBtn, "copy polygon WKT", async () => {
+        cancelPendingUseExisting?.();
+        const geometry = await getGeometryForSelectedFeature(panelFeatureType, {});
+        if (!geometry) {
+          return;
+        }
+        const wkt = geoJsonToWkt(geometry);
+        const copied = await copyTextToClipboard(wkt);
+        showTemporarySnackbar(
+          copied ? "Polygon WKT copied to clipboard" : "Unable to copy polygon WKT to clipboard"
+        );
+      });
+
+      mapNoteWidthControls.append($copyPolygonBtn);
 
       rootContainer.append(mapNoteWidthControls);
       targetPanel.append(rootContainer);
