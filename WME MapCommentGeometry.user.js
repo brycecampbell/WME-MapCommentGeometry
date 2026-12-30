@@ -17,10 +17,10 @@
 // @require			https://update.greasyfork.org/scripts/509664/WME%20Utils%20-%20Bootstrap.js
 // @require			https://cdn.jsdelivr.net/gh/TheEditorX/wme-sdk-plus@latest/wme-sdk-plus.js
 // @require			https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js
-// @downloadURL		https://raw.githubusercontent.com/YULWaze/WME-MapCommentGeometry/main/WME%20MapCommentGeometry.user.js
-// @updateURL		https://raw.githubusercontent.com/YULWaze/WME-MapCommentGeometry/main/WME%20MapCommentGeometry.user.js
+// @downloadURL		https://raw.githubusercontent.com/brycecampbell/WME-MapCommentGeometry/main/WME%20MapCommentGeometry.user.js
+// @updateURL		https://raw.githubusercontent.com/brycecampbell/WME-MapCommentGeometry/main/WME%20MapCommentGeometry.user.js
 // @supportURL		https://github.com/YULWaze/WME-MapCommentGeometry/issues/new/choose
-// @version 		2026.12.21
+// @version 		2026.12.30
 // ==/UserScript==
 
 /* global bootstrap */
@@ -59,7 +59,7 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
 */
 
 (async function () {
-  const UPDATE_NOTES = "Added ability to create map notes and places around junction nodes";
+  const UPDATE_NOTES = "Updated 'Create schoolzone using drawline' so rounded ends finish at the drawline endpoints. Added 'Outside perimeter' option for notes, places, and school zones.";
   const SCRIPT_NAME = GM_info.script.name;
   const SCRIPT_VERSION = GM_info.script.version;
   const idTitle = 0;
@@ -909,9 +909,9 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
   function getGeometryForLineChains(chains, options) {
     const bufferedFeatures = chains.map((chain) => {
       let targetLine = chain.lineString;
-      if (options.strictBoundary && (chain.trimStart || chain.trimEnd)) {
+      if ((options.strictBoundary || options.roundedEndsAtPoints) && (chain.trimStart || chain.trimEnd)) {
         const totalLength = turf.length(targetLine, { units: 'meters' });
-        const inset = options.width / 2 + 1; // spare an extra meter
+        const inset = options.roundedEndsAtPoints ? options.width / 2 : options.width / 2 + 1;
         const startTrim = chain.trimStart ? inset : 0;
         const endTrim = chain.trimEnd ? inset : 0;
         if (totalLength > startTrim + endTrim) {
@@ -921,6 +921,8 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
             totalLength - endTrim,
             { units: 'meters' },
           );
+        } else if (options.roundedEndsAtPoints) {
+          targetLine = turf.along(targetLine, totalLength / 2, { units: 'meters' });
         }
       }
 
@@ -1102,6 +1104,20 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
       const mapNoteWidthControls = $('<div style="display: flex; flex-wrap: wrap; gap: 4px 12px;" />');
       mapNoteWidthControls.append(selCommentWidth);
 
+      if (!isNode) {
+        const outsidePerimeterCheckbox = $(
+          '<wz-checkbox id="OutsidePerimeter" style="width: 100%; margin: 4px 0;">Outside perimeter</wz-checkbox>'
+        );
+        if (getLastOutsidePerimeter()) {
+          outsidePerimeterCheckbox.attr("checked", true);
+          outsidePerimeterCheckbox[0].checked = true;
+        }
+        outsidePerimeterCheckbox.on("change", (e) => {
+          setLastOutsidePerimeter(Boolean(e.target.checked));
+        });
+        mapNoteWidthControls.append(outsidePerimeterCheckbox);
+      }
+
       const $useBtn = $(
         `<wz-button style="--space-button-text: 100%;" size="sm" color="text">${getString(
           idExistingMapComment
@@ -1223,6 +1239,7 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
             {
               width,
               strictBoundary: false,
+              roundedEndsAtPoints: true,
               removeHoles: true,
             },
           );
@@ -1314,13 +1331,19 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
       }
 
       const chains = buildSegmentChains(segments);
+      const outsidePerimeter = isOutsidePerimeterEnabled();
       const width = await getUserSelectedWidth(() => segments);
       if (!width) {
         return null;
       }
       return {
         width,
-        buildGeometry: (options) => getGeometryForLineChains(chains, { ...options, width }),
+        buildGeometry: (options) =>
+          getGeometryForLineChains(chains, {
+            ...options,
+            width,
+            ...(outsidePerimeter ? { strictBoundary: false, removeHoles: true } : {}),
+          }),
       };
     }
 
@@ -1332,6 +1355,32 @@ See simplify.js by Volodymyr Agafonkin (https://github.com/mourner/simplify-js)
 
       console.log(`Comment width: ${captured.width}`);
       return captured.buildGeometry(options);
+    }
+
+    function isOutsidePerimeterEnabled() {
+      const checkbox = document.getElementById("OutsidePerimeter");
+      return Boolean(checkbox && checkbox.checked);
+    }
+
+    function setLastOutsidePerimeter(enabled) {
+      if (typeof Storage !== "undefined") {
+        try {
+          sessionStorage.setItem("OutsidePerimeter", enabled ? "true" : "false");
+        } catch (error) {
+          console.warn(`${SCRIPT_NAME}: Failed to save outside perimeter setting.`, error);
+        }
+      }
+    }
+
+    function getLastOutsidePerimeter() {
+      if (typeof Storage !== "undefined") {
+        try {
+          return sessionStorage.getItem("OutsidePerimeter") === "true";
+        } catch (error) {
+          console.warn(`${SCRIPT_NAME}: Failed to read outside perimeter setting.`, error);
+        }
+      }
+      return false;
     }
 
     async function getUserSelectedWidth(resolveSegments = getSelectedSegments, fallbackWidth = null) {
